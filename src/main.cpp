@@ -37,6 +37,7 @@ constexpr float kQuickGlide = 0.6f;   // seconds gliding back when A is pressed 
 
 std::unique_ptr<flecs::world> world;
 int levelNumber = 1;                  // the level being played, or to go on from (saved as "level")
+int unlockedLevel = 1;                // the furthest level reached (saved as "unlocked"): read it with UnlockedLevels()
 int levelCount = 0;                   // how many there are (assets/levels/NN.tmj)
 R36Text *countText, *bigText, *subText, *titleText;
 float hintAlpha = 1;            // the controls hint fades out after a while
@@ -493,7 +494,22 @@ R36Text *ScreenText(float x, float y, const char *text, R36TextStyle style, floa
 }
 
 // The furthest level reached (saves from before levels could be chosen only have "level").
-int UnlockedLevels() { return std::max((int)R36LoadNumber("unlocked", 1), levelNumber); }
+int UnlockedLevels() { return std::max(unlockedLevel, levelNumber); }
+
+// The progress is in saves/save.json. A save writes the whole file, so both numbers go in every time.
+void LoadProgress() {
+    cJSON *save = R36LoadJson("save");   // (NULL the first time: a new game)
+    levelNumber = R36JsonInt(save, "level", 1);
+    unlockedLevel = R36JsonInt(save, "unlocked", 1);
+    cJSON_Delete(save);
+}
+
+void SaveProgress(int level) {   // `level`: the one to go on from (once a level is won, the next one)
+    cJSON *save = cJSON_CreateObject();
+    cJSON_AddNumberToObject(save, "level", level);
+    cJSON_AddNumberToObject(save, "unlocked", unlockedLevel);
+    R36SaveJson("save", save);   // (frees it)
+}
 
 void PlayCreate() {
     R36MainCamera()->background = {150, 205, 240, 255};
@@ -539,8 +555,8 @@ void PlayUpdate(float dt) {
     const Level &level = world->get<Level>();
     R36SetText(countText, "balls: %d    slugs: %d", level.BallsLeft(), level.slugs - level.squashed);
     if (level.won && !bigText) {
-        R36SaveNumber("level", menu::NextLevel(level.number, levelCount));
-        R36SaveNumber("unlocked", menu::Reached(UnlockedLevels(), level.number, levelCount));
+        unlockedLevel = menu::Reached(UnlockedLevels(), level.number, levelCount);
+        SaveProgress(menu::NextLevel(level.number, levelCount));
         const char *big = LevelExists(level.number + 1) ? "Level complete!" : "You beat every level!";
         bigText = ScreenText(R36_SCREEN_WIDTH / 2.0f, 250, big, FitStyle(BIG, big), 0.5f);
         subText = ScreenText(R36_SCREEN_WIDTH / 2.0f, 330,
@@ -598,9 +614,9 @@ const char *ItemLabel(menu::Item item) {
 }
 
 void PlayLevel(int number) {
-    R36SaveNumber("unlocked", UnlockedLevels());   // (before going back to an earlier level)
+    unlockedLevel = UnlockedLevels();   // (before going back to an earlier level)
     levelNumber = number;
-    R36SaveNumber("level", number);
+    SaveProgress(levelNumber);
     R36StartScene(&PlayScene, nullptr);
 }
 
@@ -690,9 +706,8 @@ void TitleUpdate(float) {
     if (dx || dy) R36PlaySfx(R36_SFX_BLIP);
     if (title.confirming) {
         if (R36ButtonPressed(R36_A)) {   // back to a fresh game: only level 1 open
-            levelNumber = 1;
-            R36SaveNumber("level", 1);
-            R36SaveNumber("unlocked", 1);
+            levelNumber = unlockedLevel = 1;
+            SaveProgress(levelNumber);
             R36RestartScene();
             return;
         }
@@ -734,7 +749,7 @@ void Init() {
     R36LoadSheet("slug", "assets/slug.png", 64, 64);
     R36LoadSheet("snail", "assets/snail.png", 96, 72);
     MakePictures();
-    levelNumber = R36LoadNumber("level", 1);
+    LoadProgress();
     if (!LevelExists(levelNumber)) levelNumber = 1;
     while (LevelExists(levelCount + 1)) levelCount++;
     R36StartScene(&TitleScene, nullptr);
